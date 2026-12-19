@@ -129,6 +129,18 @@ curl -fsS http://127.0.0.1:8000/health
 
   Or double-click `Start Ultron.cmd` in the repository root.
 
+- **macOS desktop orb + menu-bar icon + HUD**:
+
+  ```bash
+  .venv/bin/python -m ultron.ultron_desktop --open
+  ```
+
+  Or double-click `Start Ultron.command` in the repository root. Grant
+  **Microphone** when asked (wake word / dictation), and **Accessibility** +
+  **Screen Recording** under System Settings → Privacy & Security for Pilot
+  mode and "what's on my screen?". See
+  [`deploy/macos/README.md`](../../deploy/macos/README.md).
+
 - **Any OS (API server + browser HUD)**:
 
   ```bash

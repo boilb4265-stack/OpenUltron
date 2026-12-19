@@ -2,8 +2,9 @@
 
 Captures the primary monitor to a temporary PNG so it can be handed to a
 vision-capable model. On Windows this uses the built-in .NET
-``System.Drawing`` stack (no third-party dependency). Other platforms fall
-back to ``mss`` or ``Pillow`` if installed.
+``System.Drawing`` stack (no third-party dependency); on macOS it uses the
+system ``screencapture`` tool. Other platforms fall back to ``mss`` or
+``Pillow`` if installed.
 """
 
 from __future__ import annotations
@@ -55,7 +56,30 @@ def capture_screen_to_temp() -> str:
             )
         return path
 
-    # Non-Windows: optional backends.
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["screencapture", "-x", "-t", "png", path],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"screen capture failed: {exc}") from exc
+        if (
+            proc.returncode != 0
+            or not os.path.exists(path)
+            or not os.path.getsize(path)
+        ):
+            raise RuntimeError(
+                "screen capture failed: "
+                + (proc.stderr.strip() or "empty image written")
+                + " (grant Screen Recording permission to Terminal/Python in "
+                "System Settings > Privacy & Security > Screen Recording)"
+            )
+        return path
+
+    # Other platforms: optional backends.
     try:
         import mss  # type: ignore
 

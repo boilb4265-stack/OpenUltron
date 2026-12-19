@@ -25,6 +25,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -42,6 +44,8 @@ from ultron.core.utils import open_path
 from ultron.server.ultron_safety import _lock, db, looks_secret
 
 logger = logging.getLogger(__name__)
+_MAC = sys.platform == "darwin"
+_MACHINE = "Mac" if _MAC else "PC"
 # httpx logs every request URL at INFO; Telegram URLs contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -438,10 +442,38 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 # -- screen ------------------------------------------------------------------------
 
 
-def read_screen(question: str) -> str:
-    from PIL import ImageGrab
+def _grab_screen():
+    """A picture of the main screen, as a PIL image."""
+    from PIL import Image, ImageGrab
 
-    img = ImageGrab.grab()
+    if _MAC:
+        # imagegrab on macOS shells out to screencapture; doing it here keeps the
+        # temp file clean-up and needs the Screen Recording permission for the
+        # process running Ultron (Terminal / Python).
+        fd, path = tempfile.mkstemp(prefix="ultron_screen_", suffix=".png")
+        os.close(fd)
+        try:
+            r = subprocess.run(
+                ["screencapture", "-x", "-t", "png", path],
+                capture_output=True,
+                timeout=15,
+            )
+            if r.returncode == 0 and os.path.exists(path) and os.path.getsize(path):
+                img = Image.open(path)
+                img.load()
+                return img.convert("RGB")
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    return ImageGrab.grab()
+
+
+def read_screen(question: str) -> str:
+    img = _grab_screen()
     # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
     img.thumbnail((896, 896))
     buf = io.BytesIO()
@@ -488,6 +520,99 @@ def _tap(vk: int, times: int = 1) -> None:
     for _ in range(times):
         ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
         ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+
+
+# macOS: volume/mute via AppleScript (no permission needed), transport keys via a
+# system-defined media-key event posted with Quartz.
+_MAC_MEDIA_KEYS = {"play_pause": 16, "next": 17, "previous": 18, "stop": 19}
+
+
+def _osascript(script: str, timeout: float = 10) -> bool:
+    try:
+        r = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _mac_volume_info(key: str) -> str | None:
+    try:
+        r = subprocess.run(
+            ["osascript", "-e", f"{key} of (get volume settings)"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (r.stdout or "").strip() if r.returncode == 0 else None
+
+
+def _mac_media_key(key: int) -> bool:
+    """Post a system-defined media key (play/pause, next, previous, stop)."""
+    try:
+        import AppKit
+        import Quartz
+
+        for down in (True, False):
+            ev = (
+                AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                    14,  # NSSystemDefined
+                    AppKit.NSMakePoint(0, 0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    8,  # NX_SUBTYPE_AUX_CONTROL_BUTTONS
+                    (key << 16) | ((0xA if down else 0xB) << 8),
+                    -1,
+                )
+            )
+            cg = ev.CGEvent()
+            Quartz.CGEventSetFlags(cg, 0)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, cg)
+            time.sleep(0.02)
+        return True
+    except Exception:  # noqa: BLE001 - pyobjc missing / event API changed
+        return False
+
+
+def _mac_media(action: str, args: dict[str, Any]) -> str:
+    if action == "set_volume":
+        level = max(0, min(int(args.get("level") or 0), 100))
+        if not _osascript(f"set volume output volume {level}"):
+            return "I couldn't change the volume."
+        if level > 0:
+            _osascript("set volume output muted false")
+        return f"Volume set to {level}%."
+    if action in ("volume_up", "volume_down"):
+        cur = _mac_volume_info("output volume")
+        if cur is None or not cur.lstrip("-").isdigit():
+            return "I couldn't change the volume."
+        step = 10 if action == "volume_up" else -10
+        level = max(0, min(int(cur) + step, 100))
+        _osascript(f"set volume output volume {level}")
+        return f"Volume {'up' if step > 0 else 'down'} to {level}%."
+    if action == "mute":
+        muted = _mac_volume_info("output muted")
+        if muted is None:
+            _osascript("set volume output muted true")
+            return "Done: mute."
+        if muted.lower() == "true":
+            _osascript("set volume output muted false")
+            return "Unmuted."
+        _osascript("set volume output muted true")
+        return "Muted."
+    if action in _MAC_MEDIA_KEYS:
+        if _mac_media_key(_MAC_MEDIA_KEYS[action]):
+            return f"Done: {action.replace('_', ' ')}."
+        return "I couldn't send that media key."
+    return f"Unknown media action {action}."
 
 
 # -- files ---------------------------------------------------------------------------
@@ -591,6 +716,16 @@ def _show(p: Path) -> str:
 
 
 def _clipboard() -> str:
+    if _MAC:
+        r = subprocess.run(
+            ["pbpaste"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        return (r.stdout or "").strip()
     r = subprocess.run(
         [
             "powershell",
@@ -605,6 +740,37 @@ def _clipboard() -> str:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     return (r.stdout or "").strip()
+
+
+# -- macOS lock and power -------------------------------------------------------------
+def _mac_lock() -> str:
+    """Lock the screen. Prefers the desktop backend's Command+Control+Q (needs
+    Accessibility permission); falls back to System Events."""
+    try:
+        from ultron.server import mac_desktop_control as mac
+
+        if mac.trusted():
+            mac.press("ctrl+cmd+q")
+            return "Mac locked."
+    except Exception:  # noqa: BLE001
+        pass
+    if _osascript(
+        'tell application "System Events" to keystroke "q" using {control down, command down}'
+    ):
+        return "Mac locked."
+    # No permission: ask System Events to sleep the display (locks if the user
+    # has "require password immediately" set).
+    subprocess.run(["pmset", "displaysleepnow"], capture_output=True)
+    return "I asked the Mac to lock; if it didn't, grant Accessibility permission to this app."
+
+
+def _mac_power(action: str) -> None:
+    if action == "sleep":
+        subprocess.Popen(["pmset", "sleepnow"])
+        return
+    verb = "restart" if action == "restart" else "shut down"
+    script = f'tell application "System Events" to {verb}'
+    subprocess.Popen(["osascript", "-e", script])
 
 
 # -- dispatcher ------------------------------------------------------------------------
@@ -755,6 +921,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "media_control":
         action = str(args.get("action", "")).lower().replace(" ", "_").replace("-", "_")
+        if _MAC:
+            return _mac_media(action, args)
         if action == "set_volume":
             level = max(0, min(int(args.get("level") or 0), 100))
             _tap(_VK["volume_down"], 50)  # to 0, then up in 2% steps
@@ -770,6 +938,23 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "set_brightness":
         level = max(0, min(int(args.get("level") or 0), 100))
+        if _MAC:
+            # macOS has no public brightness API for CLI tools; the Homebrew
+            # "brightness" utility drives the built-in display when installed.
+            tool = shutil.which("brightness") or next(
+                (p for p in ("/opt/homebrew/bin/brightness", "/usr/local/bin/brightness") if os.path.isfile(p)),
+                None,
+            )
+            if tool:
+                r = subprocess.run(
+                    [tool, f"{level / 100:.2f}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if r.returncode == 0:
+                    return f"Brightness set to {level}%."
+            return "This Mac doesn't allow brightness control from here (the 'brightness' command-line tool can enable it)."
         r = subprocess.run(
             [
                 "powershell",
@@ -851,6 +1036,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return _untrusted("the clipboard", text or "(the clipboard has no text)")
 
     if name == "lock_pc":
+        if _MAC:
+            return _mac_lock()
         ctypes.windll.user32.LockWorkStation()
         return "PC locked."
 
@@ -862,9 +1049,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             "reboot": "restart",
         }.get(action, action)
         if action not in ("sleep", "restart", "shut down"):
-            return "I can sleep, restart or shut down the PC."
+            return f"I can sleep, restart or shut down the {_MACHINE}."
         return {
-            "confirm": f"I'm about to {action} the PC. Unsaved work may be lost. Say yes to {action}, or cancel.",
+            "confirm": f"I'm about to {action} the {_MACHINE}. Unsaved work may be lost. Say yes to {action}, or cancel.",
             "action": "power",
             "args": {"action": action},
         }
@@ -885,6 +1072,13 @@ def execute(action: str, args: dict[str, Any]) -> str:
         shutil.move(str(src), str(dest))
         return f"Moved {src.name} to {args['to']}."
     if action == "power":
+        if _MAC:
+            _mac_power(args["action"])
+            return (
+                f"Okay, {args['action']} now."
+                if args["action"] != "sleep"
+                else "Going to sleep."
+            )
         cmd = {
             "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
             "restart": ["shutdown", "/r", "/t", "5"],

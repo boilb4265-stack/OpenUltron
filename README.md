@@ -4,18 +4,18 @@
 
 # Talk to your PC. It answers. Then it does the work.
 
-### One free, open-source Windows app: a full voice assistant **and** Pilot, an AI that drives your PC by voice. A free alternative to OpenAI's Skydive.
+### One free, open-source app for Windows and macOS: a full voice assistant **and** Pilot, an AI that drives your computer by voice. A free alternative to OpenAI's Skydive.
 
 | 🎙️ **Ask it anything** | 🖱️ **Let it take the mouse** |
 | :---: | :---: |
 | <img src="assets/ultron-demo.gif" alt="The Ultron neural orb reacting to the wake word, listening, thinking and speaking" width="400"> | <img src="assets/pilot-demo.gif" alt="Pilot mode: an AI cursor clicks Calculator's buttons by itself and gets 42, then 56" width="400"> |
 | *"Ultron, what's the weather, and when's my first meeting?"*<br>A spoken answer in a second or two. | *"Ultron, pilot mode. Add 12 and 30."* Then: *"Now multiply 7 by 8."*<br>An AI cursor clicks it all. Nobody touches the mouse. |
 
-**One repo. $0. Windows 10/11. With Voice ID, it answers to you, not the TV.**
+**One repo. $0. Windows 10/11 and macOS. With Voice ID, it answers to you, not the TV.**
 
 [![Stars](https://img.shields.io/github/stars/codeWithNitish01/OpenUltron?style=social)](https://github.com/codeWithNitish01/OpenUltron/stargazers)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](#quick-start)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](#quick-start) [![macOS](https://img.shields.io/badge/macOS-11%2B-000000)](#quick-start)
 [![Price](https://img.shields.io/badge/price-%240-brightgreen)](#is-it-really-free)
 [![Local-first](https://img.shields.io/badge/servers-127.0.0.1%20only-red)](#privacy)
 
@@ -50,7 +50,7 @@ Wake it with **"Ultron"**. Ask, and it answers out loud. Say **"pilot mode"**, a
 You don't need a voice assistant from one project, a "computer use" agent from another and a paid plan for the good model. Ultron is all of it, in one install:
 
 - 🎙️ **A real voice assistant.** Offline "Ultron" wake word, offline speech-to-text, spoken answers in a second or two, reminders, calendar, Gmail, web search, memory.
-- 🖱️ **An AI that drives your PC.** Pilot reads the buttons on screen by name, the way a screen reader does, and clicks them for you. It's a free alternative to OpenAI's Skydive, and it runs on Windows today.
+- 🖱️ **An AI that drives your computer.** Pilot reads the buttons on screen by name, the way a screen reader does, and clicks them for you. It's a free alternative to OpenAI's Skydive, and it runs on Windows and macOS.
 - 💸 **Free.** Free NVIDIA and OpenRouter models, or a local model on your own PC. No credit card, no subscription.
 - 🔐 **It answers to you.** Voice ID learns your voice on your PC and ignores voices it doesn't recognise as yours, like the TV, a YouTube video or a friend shouting "Ultron".
 - 🛑 **You stay in charge.** Press **Esc twice** or move your mouse and Pilot stops. It asks before anything that deletes, sends, buys or installs, and it refuses to type passwords or card numbers.
@@ -65,7 +65,7 @@ If you want AI that works for you and not for a subscription, **a ⭐ is how mor
 | | OpenAI Skydive | **Open Ultron** |
 |---|---|---|
 | Price | Paid ChatGPT Pro or Business Premium plan | **Free** |
-| Runs on | macOS and Windows | **Windows 10/11** |
+| Runs on | macOS and Windows | **Windows 10/11 and macOS 11+** |
 | Region limits | Pro: not yet in the EEA, UK or Switzerland | **None from us** |
 | Open source | No | **Yes, Apache 2.0** |
 | Works without internet | Not stated | **The voice assistant does** (local model). Pilot needs a model to plan clicks. |
@@ -80,7 +80,7 @@ If you want AI that works for you and not for a subscription, **a ⭐ is how mor
 
 ## Quick start
 
-You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and a microphone.
+You need **Windows 10/11 or macOS 11+**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and a microphone.
 
 ```bash
 git clone https://github.com/codeWithNitish01/OpenUltron.git
@@ -89,7 +89,7 @@ uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
 cd frontend && npm install && cd ..
 ```
 
-Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with `nvapi-`) and set up the free model router in [steps 3 and 4](#3-free-nvidia-nemotron-api-key). Then double-click **`Start Ultron.cmd`** and try:
+Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with `nvapi-`) and set up the free model router in [steps 3 and 4](#3-free-nvidia-nemotron-api-key). Then double-click **`Start Ultron.cmd`** (Windows) or **`Start Ultron.command`** (macOS) and try:
 
 > **"Ultron, what's the weather?"** … then **"Ultron, pilot mode. Open Calculator and add 12 and 30."**
 
@@ -102,7 +102,7 @@ Pilot looks at up to 8 screens per request. For a long job it stops and asks; sa
 - 🎙️ **Hands-free.** Offline "Ultron" wake word, offline speech-to-text, a deep metallic voice.
 - ⚡ **Instant commands.** Time, volume, media, brightness, lock and opening apps run in about 0.1 s with no AI call at all.
 - 🧰 **Real tools.** Weather, web search, reminders and a morning brief, Google Calendar, Gmail (read and draft), memory, files, clipboard, browser automation, "what's on my screen".
-- 🖱️ **Pilot mode.** Drives any Windows app or website by voice, reusing the windows and tabs you already have open.
+- 🖱️ **Pilot mode.** Drives any Windows or macOS app or website by voice, reusing the windows and tabs you already have open.
 - 🏠 **Works offline.** No internet? It falls back to a local [Ollama](https://ollama.com) model that runs on a 4 GB GPU.
 - 🆓 **Any brain you like.** Free NVIDIA Nemotron and OpenRouter models by default, or your own key for Gemini, OpenAI, Claude, GLM, DeepSeek or any OpenAI-compatible service.
 - 📱 **Telegram.** Send a text or a voice note from your phone, get a voice reply back.
@@ -144,7 +144,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 | | |
 |---|---|
-| OS | Windows 10/11 for the desktop orb, Pilot and most PC control (opening apps by name also works on macOS). The server, CLI and HUD also run on macOS/Linux. |
+| OS | Windows 10/11 or macOS 11+ (Apple Silicon or Intel) for the desktop orb, menu-bar icon, Pilot and PC control. The server, CLI and HUD also run on Linux. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
 | [Node.js](https://nodejs.org) 22+ | HUD frontend + OmniRoute |
@@ -287,6 +287,14 @@ default_model = "ultron-free"
 
 or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron server hidden, shows the tray icon and floating orb, and opens the HUD. Right-click the orb or tray icon for options (mute mic, private offline voice, quit).
 
+**macOS (desktop app with the orb and menu-bar icon):**
+
+```bash
+.venv/bin/python -m ultron.ultron_desktop --open
+```
+
+or double-click **`Start Ultron.command`**. The menu-bar icon and floating orb work the same way: right-click for options (mute mic, private offline voice, start with the Mac, quit). Grant **Microphone** when asked, and **Accessibility** + **Screen Recording** in System Settings → Privacy & Security for Pilot mode and "what's on my screen?". See [`deploy/macos/README.md`](deploy/macos/README.md).
+
 **Any OS (server + HUD in the browser):**
 
 ```bash
@@ -326,7 +334,9 @@ Then open **http://localhost:5173/ultron**.
 | Provider keys "expired" after restart | Set a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` and re-enter the keys once. |
 | Slow first local reply | Normal: the model loads into memory once (10–20 s), then stays warm. |
 | `ultron gui` won't start after an update | Close any open `ultron chat` window (it locks `ultron.exe`) and run `uv sync` again. |
-| "Pilot mode needs desktop control" | Pilot runs on Windows only, and needs `ULTRON_DISABLE_DESKTOP_CONTROL` unset. |
+| "Pilot mode needs desktop control" | Pilot runs on Windows and macOS 11+, and needs `ULTRON_DISABLE_DESKTOP_CONTROL` unset. On macOS also grant Accessibility to Terminal/Python. |
+| macOS: orb doesn't react, or Pilot/clicks do nothing | Grant Microphone (wake word), Accessibility (Pilot, clicking) and Screen Recording ("what's on my screen?") to Terminal/Python in System Settings → Privacy & Security, then restart Ultron. |
+| macOS: `Start Ultron.command` won't open | Right-click it in Finder → Open the first time (Gatekeeper), or run `.venv/bin/python -m ultron.ultron_desktop --open` in Terminal. |
 
 Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
 
@@ -336,13 +346,13 @@ Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
 
 ## FAQ
 
-**Is Pilot like OpenAI's Skydive?** Same idea: you say what you want and an AI operates your computer. Pilot is free, open source and runs on Windows today; Skydive is part of paid ChatGPT plans and runs on macOS. See the [comparison](#pilot-vs-openai-skydive).
+**Is Pilot like OpenAI's Skydive?** Same idea: you say what you want and an AI operates your computer. Pilot is free, open source and runs on Windows and macOS today; Skydive is part of paid ChatGPT plans and runs on macOS and Windows. See the [comparison](#pilot-vs-openai-skydive).
 
 **Will it pay for things on its own?** No. It asks for your "yes" before clicks that buy, send, delete or install, and it never types passwords, PINs or card numbers. Paying is yours.
 
 **Is it safe to leave on?** With Voice ID on, it answers only voices it recognises as yours. It stops when you press Esc twice or touch the mouse, and switches Pilot off after 5 quiet minutes. It still clicks real buttons, so watch it the first few times.
 
-**Does Pilot work on macOS or Linux?** Not yet. It uses Windows UI Automation. A port is the most wanted contribution.
+**Does Pilot work on macOS or Linux?** On macOS yes: it uses the Accessibility API and Quartz events, with the same safety rules (Esc twice or move the mouse to stop, a yes before anything that deletes/sends/buys/installs, no passwords). Linux is not supported yet. Pilot's floating AI-cursor overlay is Windows-only; on macOS Pilot shows its status pill and moves the pointer.
 
 <a id="is-it-really-free"></a>
 **Is it really free?** Yes. NVIDIA and OpenRouter both offer free, rate-limited tiers, and Ollama is free and fully local. You never need a credit card to run Ultron. Pilot uses the same free key as the assistant, so there's no extra account.
@@ -360,14 +370,15 @@ uv sync --extra dev
 uv run pytest tests/ -q
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on macOS/Linux**, more instant commands, new wake-word variants, translations, new voices.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on Linux**, more instant commands, new wake-word variants, translations, new voices.
 
 ## Roadmap
 
 - [x] Pilot mode: Ultron drives your Windows PC
+- [x] Pilot on macOS (Accessibility + Quartz) with a native menu-bar icon and floating orb
 - [ ] One-click Windows installer
-- [ ] Pilot on macOS and Linux
-- [ ] macOS + Linux desktop orb
+- [ ] Pilot on Linux
+- [ ] Linux desktop orb / tray
 - [ ] Custom wake words from the settings drawer
 - [ ] More free providers in the default OmniRoute combo
 

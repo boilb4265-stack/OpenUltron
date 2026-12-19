@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Ultron desktop app as a login item (macOS LaunchAgent).
+
+  Ultron's own "Start with the Mac" menu option writes this file for you into
+  ~/Library/LaunchAgents/com.openultron.desktop.plist, with the real paths
+  filled in. To install it by hand, replace __ROOT__ with the repository
+  checkout path and __PYTHON__ with its .venv interpreter, then:
+
+    cp deploy/macos/com.openultron.desktop.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.openultron.desktop.plist
+
+  To remove it:
+
+    launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.openultron.desktop.plist
+    rm ~/Library/LaunchAgents/com.openultron.desktop.plist
+
+  Like any pyobjc AppKit app, Ultron wants to run from the Aqua session; a
+  LaunchAgent in gui/<uid> is the right place (not a LaunchDaemon).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.openultron.desktop</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PYTHON__</string>
+        <string>-m</string>
+        <string>ultron.ultron_desktop</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__ROOT__</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.openjarvis/desktop-launch.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.openjarvis/desktop-launch.log</string>
+</dict>
+</plist>

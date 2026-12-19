@@ -2,6 +2,8 @@ from ultron.server import browser_control as bc
 
 
 def _install(tmp_path, monkeypatch, relative):
+    # These tests model a Windows install; pin the platform so they also pass on macOS.
+    monkeypatch.setattr(bc.sys, "platform", "win32")
     for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         monkeypatch.setenv(key, str(tmp_path))
     if relative:

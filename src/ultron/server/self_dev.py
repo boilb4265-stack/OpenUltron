@@ -17,7 +17,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -139,10 +141,21 @@ def _git(*args: str, cwd: Path = REPO) -> str:
 
 def _kill(proc: subprocess.Popen) -> None:
     """End the agent and everything it started (a test run it left behind, say)."""
-    if proc.poll() is None:
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
         subprocess.run(
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True
         )
+        return
+    # POSIX (macOS/Linux): kill the whole process group the job was started in.
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def _claude(
@@ -212,7 +225,7 @@ def _checks(wt: Path) -> tuple[bool, list[str]]:
     if bad:
         return False, notes + [f"Refused: it touched protected files {bad}."]
     py = [f for f in changed if f.endswith(".py") and (wt / f).exists()]
-    py_exe = str(REPO / ".venv" / "Scripts" / "python.exe")
+    py_exe = str(_PY)
     if py:
         for cmd in (["check"], ["format", "--check"]):
             r = subprocess.run(
@@ -277,7 +290,7 @@ def _review(wt: Path) -> str:
 
 def _build() -> None:
     wt = _job["dir"]
-    py_exe = (REPO / ".venv" / "Scripts" / "python.exe").as_posix()
+    py_exe = _PY.as_posix()
     task = f"Implement this change: {_job['request']}\n\nAgreed plan:\n{_job['plan']}"
     for round_ in range(2):  # code, review, one round of fixes, review again
         _job["state"] = "coding"
@@ -407,6 +420,10 @@ def stop() -> str:
 
 
 REPORT = HOME / "last-self-test.txt"
+# The checkout's virtualenv interpreter: Scripts\python.exe on Windows, else bin/python.
+_PY = REPO / ".venv" / ("Scripts" if sys.platform == "win32" else "bin") / (
+    "python.exe" if sys.platform == "win32" else "python"
+)
 _test: dict[str, Any] = {}  # the running or last self-test
 
 
@@ -432,7 +449,7 @@ def selftest() -> str:
         lines: list[str] = []
         try:
             proc = subprocess.Popen(
-                [str(REPO / ".venv" / "Scripts" / "python.exe"), "-u"]
+                [str(_PY), "-u"]
                 + ["scripts/regress.py", "--quick"],
                 cwd=REPO,
                 stdin=subprocess.DEVNULL,

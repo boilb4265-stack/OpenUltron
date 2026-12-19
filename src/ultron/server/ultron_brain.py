@@ -409,6 +409,12 @@ def web_search(query: str) -> list[dict[str, str]]:
     return []
 
 
+# What the user's own everyday browser and keys are called on this OS.
+_MAC = sys.platform == "darwin"
+_OWN_BROWSER = "Chrome" if _MAC else "Edge"
+_BACK_KEYS = "cmd+left" if _MAC else "alt+left"
+_FWD_KEYS = "cmd+right" if _MAC else "alt+right"
+
 _GUARD_INTRO = (
     "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
     "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
@@ -417,10 +423,10 @@ _GUARD_INTRO = (
     "Ultron's browser. "
 )
 _GUARD_DESKTOP = (
-    "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
+    f"For any desktop app, a page in the user's own browser ({_OWN_BROWSER}/Safari, e.g. after open_website) "
     "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
     "(real mouse), desktop_type and desktop_keys (real keyboard): so you CAN see and use the user's own "
-    "Edge/Chrome, signed in as them; never say you can't. Never say something isn't on the "
+    f"{_OWN_BROWSER}, signed in as them; never say you can't. Never say something isn't on the "
     "screen before looking with desktop_elements in this turn. If what the user named isn't "
     "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
 )
@@ -466,10 +472,22 @@ def _env_disabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
-    return sys.platform == "win32" and not _env_disabled(
+def desktop_control_enabled() -> bool:  # Windows (UI Automation) and macOS (Accessibility)
+    return sys.platform in ("win32", "darwin") and not _env_disabled(
         "ULTRON_DISABLE_DESKTOP_CONTROL"
     )
+
+
+def desktop_backend():
+    """The desktop-control module for this OS: UI Automation on Windows,
+    the Accessibility API on macOS."""
+    if sys.platform == "darwin":
+        from ultron.server import mac_desktop_control
+
+        return mac_desktop_control
+    from ultron.server import desktop_control
+
+    return desktop_control
 
 
 def _bugbounty_enabled() -> bool:
@@ -506,9 +524,7 @@ def _modules() -> tuple[Any, ...]:
         self_dev,
     ]
     if desktop_control_enabled():
-        from ultron.server import desktop_control
-
-        modules.insert(2, desktop_control)
+        modules.insert(2, desktop_backend())
     if _bugbounty_enabled():
         from ultron.server import bugbounty
 
@@ -1026,7 +1042,7 @@ def _forget_voice() -> str:
 
 def _pilot(on: bool) -> str:
     if on and not desktop_control_enabled():
-        return "Pilot mode needs desktop control, which is off or not on Windows here."
+        return "Pilot mode needs desktop control, which is off or not supported on this computer."
     from ultron.server import pilot_mode
 
     return pilot_mode.set_on(on)
@@ -1213,7 +1229,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         ),
         lambda m: (
             "desktop_keys",
-            {"keys": "page" + m.group(3).lower(), "app": "Edge"},
+            {"keys": "page" + m.group(3).lower(), "app": _OWN_BROWSER},
         ),
     ),
     (
@@ -1224,7 +1240,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "ctrl+tab"
                 if m.group(4).lower() == "next"
                 else "ctrl+shift+tab",
-                "app": "Edge",
+                "app": _OWN_BROWSER,
             },
         ),
     ),
@@ -1233,10 +1249,10 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         lambda m: (
             "desktop_keys",
             {
-                "keys": "alt+left"
+                "keys": _BACK_KEYS
                 if (m.group(1) or m.group(3)).lower() in ("back", "previous")
-                else "alt+right",
-                "app": "Edge",
+                else _FWD_KEYS,
+                "app": _OWN_BROWSER,
             },
         ),
     ),
@@ -1425,7 +1441,7 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         and not _ULTRON_BROWSER.search(ask)
         and not _LAUNCH_BROWSER.fullmatch(ask.strip(" .!?"))
     ):
-        app = "Chrome" if re.search(r"\bchrome\b", ask + recent, re.I) else "Edge"
+        app = "Chrome" if re.search(r"\bchrome\b", ask + recent, re.I) else _OWN_BROWSER
         page = _run_tool(conv, "desktop_elements", {"app": app}, said)
         named = re.findall(r"[a-z]{4,}", ask.lower())
         if not (implied and "can't see a window" in page) and not (
@@ -1725,7 +1741,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 # not offered this turn: a small model invents the call anyway
                 result = (
                     "Not available: the user didn't ask for Ultron's browser. Use desktop_elements "
-                    "and desktop_click with app 'Edge' on the page the user has open."
+                    f"and desktop_click with app '{_OWN_BROWSER}' on the page the user has open."
                 )
             elif stalled >= 2 and fn.get("name", "") in {
                 "desktop_click",

@@ -10,6 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**macOS desktop app and Pilot** (`ultron_mac_ui.py`, `mac_desktop_control.py`,
+`deploy/macos/`, `Start Ultron.command`). The menu-bar icon, floating orb, voice
+assistant and Pilot mode now run on macOS 11+ (Apple Silicon and Intel) alongside
+Windows. The orb and menu bar are native AppKit on one run loop; Pilot drives Mac
+apps through the Accessibility API (AXUIElement) and Quartz key/mouse events, with
+the same safety policy as Windows (`desktop_common.py`: risky combos like Cmd+Q /
+Cmd+W / Cmd+Option+Esc, destructive or outbound clicks, password fields, and a yes
+before anything that closes, deletes, sends, buys or installs). Esc twice or moving
+the mouse stops Pilot. Offline replies use `say`, volume/media/brightness/lock/
+power/clipboard/apps/startup items/screen reading all have Mac backends, the HUD
+opens in a Chromium `--app` window, and "Start with macOS login" writes a
+LaunchAgent in `~/Library/LaunchAgents`. See `deploy/macos/README.md` for the TCC
+permissions (Microphone, Accessibility, Screen Recording, Automation).
+
 **Vision mode.** Press **Vision mode** (under the core or the eye in the top bar) or
 say "Ultron, vision mode", and your webcam fills the HUD. Show Ultron anything and
 ask: calories in your food, whether the chicken is cooked, how your makeup looks,

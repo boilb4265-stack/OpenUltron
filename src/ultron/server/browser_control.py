@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import queue
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -27,8 +28,32 @@ from ultron.core.paths import get_config_dir
 PROFILE_DIR = get_config_dir() / "ultron-edge-profile"
 
 
+def _mac_browser_dirs() -> list[Path]:
+    """Where Mac apps live (system-wide and the user's own Applications folder)."""
+    return [Path("/Applications"), Path.home() / "Applications"]
+
+
 def _browser_binary() -> dict[str, str]:
-    """Edge if installed, else Brave (same engine). Ultron keeps its own profile."""
+    """Edge if installed, else Chrome/Brave (same engine). Ultron keeps its own profile."""
+    if sys.platform == "darwin":
+        # macOS: Edge and Chrome are Playwright channels; Brave (and a standalone
+        # Chromium.app) are launched by executable path.
+        dirs = _mac_browser_dirs()
+        for root in dirs:
+            if (root / "Microsoft Edge.app").is_dir():
+                return {"channel": "msedge"}
+        for root in dirs:
+            if (root / "Google Chrome.app").is_dir():
+                return {"channel": "chrome"}
+        for bundle, exe in (
+            ("Brave Browser.app", "Brave Browser"),
+            ("Chromium.app", "Chromium"),
+        ):
+            for root in dirs:
+                path = root / bundle / "Contents" / "MacOS" / exe
+                if path.is_file():
+                    return {"executable_path": str(path)}
+        return {"channel": "chromium"}
     roots = [
         root
         for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
@@ -472,9 +497,10 @@ def execute(action: str, args: dict[str, Any]) -> str:
         _last_f12 = time.monotonic()
         from ultron.server.ultron_brain import desktop_control_enabled
 
-        if desktop_control_enabled():
+        if sys.platform == "win32" and desktop_control_enabled():
             # Real F12: bring the Ultron Edge to the front and press F12 at the OS
-            # level (instant, keeps the page and its state).
+            # level (instant, keeps the page and its state). Windows-only: the
+            # window lookup and DevTools prompt dismissal are UI Automation based.
             from ultron.server import desktop_control
 
             _w().call(lambda w: w._page().bring_to_front())

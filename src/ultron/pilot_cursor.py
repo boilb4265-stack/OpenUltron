@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import collections
 import ctypes
-import ctypes.wintypes as w
 import logging
+import sys
 import threading
 import time
 
@@ -22,6 +22,9 @@ from PIL import Image
 from ultron import cursor_render as cr
 
 logger = logging.getLogger(__name__)
+_IS_WIN = sys.platform == "win32"
+if _IS_WIN:  # Windows-only imports; the overlay is a no-op elsewhere (macOS v1)
+    import ctypes.wintypes as w
 
 BOX = (560, 240)  # the window, at 100 % scale
 TIP = (70, 60)  # where the dart's tip sits inside it
@@ -29,20 +32,22 @@ LINGER_S = 2.5  # the "done" chip stays this long after a run
 _thread: threading.Thread | None = None
 
 
-class _BMI(ctypes.Structure):  # BITMAPINFOHEADER (no colour table for 32-bit)
-    _fields_ = [
-        ("size", w.DWORD),
-        ("width", w.LONG),
-        ("height", w.LONG),
-        ("planes", w.WORD),
-        ("bits", w.WORD),
-        ("compression", w.DWORD),
-        ("image_size", w.DWORD),
-        ("xppm", w.LONG),
-        ("yppm", w.LONG),
-        ("used", w.DWORD),
-        ("important", w.DWORD),
-    ]
+if _IS_WIN:
+
+    class _BMI(ctypes.Structure):  # BITMAPINFOHEADER (no colour table for 32-bit)
+        _fields_ = [
+            ("size", w.DWORD),
+            ("width", w.LONG),
+            ("height", w.LONG),
+            ("planes", w.WORD),
+            ("bits", w.WORD),
+            ("compression", w.DWORD),
+            ("image_size", w.DWORD),
+            ("xppm", w.LONG),
+            ("yppm", w.LONG),
+            ("used", w.DWORD),
+            ("important", w.DWORD),
+        ]
 
 
 class _Blend(ctypes.Structure):
@@ -55,8 +60,14 @@ class _Blend(ctypes.Structure):
 
 
 def start() -> None:
-    """Start the overlay thread once; it shows itself only while Pilot works."""
+    """Start the overlay thread once; it shows itself only while Pilot works.
+
+    On macOS the floating cursor overlay is not drawn (v1): Pilot's step, timing
+    and status still show in the menu-bar app. Nothing to start, so just return.
+    """
     global _thread
+    if not _IS_WIN:
+        return
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=_run, daemon=True, name="pilot-cursor")
         _thread.start()

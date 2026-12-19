@@ -1,5 +1,5 @@
-"""Ultron PC control (Windows): open/close apps, system status, temp cleanup,
-startup apps.
+"""Ultron PC control (Windows and macOS): open/close apps, system status, temp
+cleanup, startup apps.
 
 Safety model (OWASP LLM06 "excessive agency"): read-only and low-risk actions
 run directly. Anything that closes, deletes or changes settings is only
@@ -14,7 +14,9 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import webbrowser
 from pathlib import Path
@@ -26,37 +28,51 @@ import psutil
 from ultron.core.utils import open_path
 
 _MAC = sys.platform == "darwin"
+_OS_NAME = "macOS" if _MAC else "Windows"
+_OWN_BROWSER = "Chrome" if _MAC else "Edge"
+
+
+def _desktop():
+    """The desktop-control backend for this OS (UI Automation / Accessibility)."""
+    if _MAC:
+        from ultron.server import mac_desktop_control as mod
+
+        return mod
+    from ultron.server import desktop_control as mod
+
+    return mod
 
 # site -> when open_website last opened it. ponytail: time only; a tab closed
 # within 3 minutes is "still open" until then.
 _OPENED: dict[str, float] = {}
 
 
-def _running(app: str) -> int | None:
+def _running(app: str) -> Any:
     try:
-        from ultron.server.desktop_control import app_window
-    except Exception:  # not on Windows
+        return _desktop().app_window(app)
+    except Exception:  # no desktop backend / no permission
         return None
-    return app_window(app)
 
 
 def _switch_to_tab(site: str) -> bool:
     try:
-        from ultron.server.desktop_control import switch_to_tab
-    except Exception:  # not on Windows
+        return bool(_desktop().switch_to_tab(site))
+    except Exception:  # no desktop backend / no permission
         return False
-    return switch_to_tab(site)
 
 
 def _showing(site: str) -> bool:
     """A window of the user's (not Ultron's) already shows this site, e.g. "GitHub - Edge"."""
-    try:
-        from ultron.server.desktop_control import _HWNDS, _find_hwnd
-    except Exception:  # not on Windows
-        return False
     name = site.split(".")[0]
-    _HWNDS.pop(name, None)  # the tab may have changed since: look again
-    return len(name) > 2 and _find_hwnd(name, name) is not None
+    try:
+        desktop = _desktop()
+        if _MAC:
+            desktop._WINS.pop(name, None)
+            return len(name) > 2 and desktop._find_window(name, name) is not None
+        desktop._HWNDS.pop(name, None)  # the tab may have changed since: look again
+        return len(name) > 2 and desktop._find_hwnd(name, name) is not None
+    except Exception:  # no desktop backend / no permission
+        return False
 
 
 TOOLS = [
@@ -64,7 +80,12 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "open_app",
-            "description": "Open/launch an app on the user's PC by name (e.g. Chrome, Edge, Notepad, VS Code, Spotify, Calculator, File Explorer, Settings).",
+            "description": (
+                "Open/launch an app on the user's computer by name (e.g. Chrome, Safari, Edge, "
+                "TextEdit, VS Code, Spotify, Calculator, Finder, System Settings)."
+                if _MAC
+                else "Open/launch an app on the user's PC by name (e.g. Chrome, Edge, Notepad, VS Code, Spotify, Calculator, File Explorer, Settings)."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {"name": {"type": "string"}},
@@ -77,9 +98,9 @@ TOOLS = [
         "function": {
             "name": "open_website",
             "description": (
-                "Open a website in the USER'S OWN everyday browser (Edge/Chrome, where they are signed in), or search "
+                f"Open a website in the USER'S OWN everyday browser ({_OWN_BROWSER}/Safari, where they are signed in), or search "
                 "Google when given plain words. To read or click on that page afterwards, use desktop_elements and "
-                "desktop_click with app 'Edge' (or 'Chrome'). Never call this again for a site already open."
+                f"desktop_click with app '{_OWN_BROWSER}' (or 'Safari'). Never call this again for a site already open."
             ),
             "parameters": {
                 "type": "object",
@@ -120,7 +141,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "startup_apps",
-            "description": "List apps that start automatically with Windows and whether each is enabled.",
+            "description": f"List apps that start automatically with {_OS_NAME} and whether each is enabled.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -128,7 +149,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "set_startup_app",
-            "description": "Enable or disable an app starting with Windows (asks the user to confirm first).",
+            "description": f"Enable or disable an app starting with {_OS_NAME} (asks the user to confirm first).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -170,6 +191,71 @@ _PROTECTED = {
     "llama-server",
     "ultron",
     "msmpeng",
+}
+
+# macOS spelling -> installed app name (matched against /Applications/*.app).
+_MAC_ALIASES = {
+    "chrome": "google chrome",
+    "google chrome": "google chrome",
+    "edge": "microsoft edge",
+    "microsoft edge": "microsoft edge",
+    "safari": "safari",
+    "firefox": "firefox",
+    "brave": "brave browser",
+    "notepad": "textedit",
+    "textedit": "textedit",
+    "note": "notes",
+    "notes": "notes",
+    "calculator": "calculator",
+    "calc": "calculator",
+    "paint": "preview",
+    "preview": "preview",
+    "file explorer": "finder",
+    "explorer": "finder",
+    "files": "finder",
+    "finder": "finder",
+    "settings": "system settings",
+    "system settings": "system settings",
+    "task manager": "activity monitor",
+    "activity monitor": "activity monitor",
+    "terminal": "terminal",
+    "cmd": "terminal",
+    "command prompt": "terminal",
+    "powershell": "terminal",
+    "vs code": "visual studio code",
+    "vscode": "visual studio code",
+    "visual studio code": "visual studio code",
+    "control panel": "system settings",
+    "music": "music",
+    "mail": "mail",
+    "messages": "messages",
+    "calendar": "calendar",
+    "reminders": "reminders",
+    "photos": "photos",
+}
+
+# Never closed on macOS: the system's own processes and anything Ultron runs on.
+_MAC_PROTECTED = {
+    "finder",
+    "dock",
+    "systemuiserver",
+    "windowserver",
+    "loginwindow",
+    "controlcenter",
+    "control center",
+    "spotlight",
+    "notification center",
+    "screencaptureui",
+    "textinputmenuagent",
+    "python",
+    "python3",
+    "pythonw",
+    "node",
+    "uv",
+    "ollama",
+    "ollama app",
+    "llama-server",
+    "ultron",
 }
 
 _ALIASES = {
@@ -232,8 +318,102 @@ def _start_menu_shortcuts() -> dict[str, Path]:
     return found
 
 
+def _proc_name(p: psutil.Process) -> str:
+    """A process's display name, with or without the psutil ``info`` cache."""
+    try:
+        return str(p.info.get("name") or "")
+    except (AttributeError, KeyError):
+        pass
+    try:
+        return p.name()
+    except psutil.Error:
+        return ""
+
+
+def _mac_apps() -> list[tuple[int, str]]:
+    """(pid, display name) of the regular (Dock) apps running now."""
+    try:
+        import AppKit
+
+        ws = AppKit.NSWorkspace.sharedWorkspace()
+        out: list[tuple[int, str]] = []
+        for a in ws.runningApplications():
+            try:
+                if a.activationPolicy() != 0 or a.isTerminated():
+                    continue
+                out.append((int(a.processIdentifier()), str(a.localizedName() or "")))
+            except Exception:  # noqa: BLE001 - app quit mid-loop
+                continue
+        return out
+    except Exception:  # noqa: BLE001 - not on macOS / AppKit missing
+        return []
+
+
+def _match_mac_processes(name: str) -> list[psutil.Process]:
+    """Running Mac apps whose name matches *name* (exact, whole word, then substring)."""
+    want = name.lower().strip()
+    for suffix in (".app", ".exe"):
+        want = want.removesuffix(suffix)
+    want = _MAC_ALIASES.get(want, want)
+    if not want or want in _MAC_PROTECTED or want.startswith("python"):
+        return []
+    apps = _mac_apps()
+    if apps:
+        hits = [(pid, n) for pid, n in apps if n.lower() == want]
+        if not hits:
+            hits = [
+                (pid, n)
+                for pid, n in apps
+                if re.search(rf"\b{re.escape(want)}\b", n.lower())
+            ]
+        if not hits and len(want) >= 4:
+            hits = [(pid, n) for pid, n in apps if want in n.lower()]
+        procs: list[psutil.Process] = []
+        for pid, _n in hits:
+            try:
+                p = psutil.Process(pid)
+                pname = _proc_name(p).lower()
+                if (
+                    pname in _MAC_PROTECTED
+                    or pname.startswith("python")
+                    or _MAC_ALIASES.get(_n.lower(), _n.lower()) in _MAC_PROTECTED
+                ):
+                    continue
+                procs.append(p)
+            except psutil.Error:
+                pass
+        return procs
+    # AppKit missing (tests): match by process name only.
+    procs = []
+    for p in psutil.process_iter(["name", "username"]):
+        exe = (_proc_name(p) or "").lower().removesuffix(".exe")
+        if not exe or exe in _MAC_PROTECTED or not p.info.get("username"):
+            continue
+        if exe == want or (len(want) >= 4 and want in exe):
+            procs.append(p)
+    return procs
+
+
+def _mac_quit_apps(procs: list[psutil.Process]) -> None:
+    """Ask each Mac app to quit the polite way; ``terminate()`` is the fallback."""
+    for name in {_proc_name(p) for p in procs}:
+        if not name or name.lower() in _MAC_PROTECTED:
+            continue
+        try:
+            subprocess.run(
+                ["osascript", "-e", f'tell application "{name}" to quit'],
+                capture_output=True,
+                timeout=8,
+            )
+        except Exception:  # noqa: BLE001 - no Automation permission / osascript missing
+            pass
+    psutil.wait_procs(procs, timeout=4)
+
+
 def _match_processes(name: str) -> list[psutil.Process]:
     """Running user apps whose exe or friendly name matches *name*."""
+    if _MAC:
+        return _match_mac_processes(name)
     from ultron.server.app_tracker import _NAMES
 
     want = name.lower().strip().removesuffix(".exe")
@@ -264,6 +444,10 @@ def _dir_size(path: Path, older_than: float) -> tuple[int, int]:
 
 
 def _temp_dirs() -> list[Path]:
+    if _MAC:
+        # Per-user temp ($TMPDIR, e.g. /var/folders/.../T/): safe to clean own files.
+        dirs = [Path(tempfile.gettempdir())]
+        return [d for d in dict.fromkeys(dirs) if str(d) and d.exists()]
     dirs = [Path(os.environ.get("TEMP", "")), Path(r"C:\Windows\Temp")]
     return [d for d in dict.fromkeys(dirs) if str(d) and d.exists()]
 
@@ -275,7 +459,80 @@ _RUN_KEYS = [
 _APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
 
+# Only login items a person can manage: own LaunchAgents and third-party ones in
+# /Library. Apple's own system agents (hundreds) are left out.
+_MAC_LAUNCH_DIRS = [
+    (Path.home() / "Library" / "LaunchAgents", "user"),
+    (Path("/Library/LaunchAgents"), "all users"),
+    (Path("/Library/LaunchDaemons"), "all users"),
+]
+
+
+def _mac_startup_entries() -> list[dict[str, Any]]:
+    """Login items / launch agents on macOS: one entry per LaunchAgent plist.
+
+    ``RunAtLoad`` (or ``KeepAlive``) means launchd starts it at login; ``Disabled``
+    (legacy key) turns it off. System and /Library entries are listed read-only."""
+    import plistlib
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for root, scope in _MAC_LAUNCH_DIRS:
+        try:
+            files = sorted(root.glob("*.plist")) if root.is_dir() else []
+        except OSError:
+            continue
+        for plist in files:
+            try:
+                data = plistlib.loads(plist.read_bytes())
+            except Exception:  # noqa: BLE001 - unreadable/binary plists are skipped
+                continue
+            if not isinstance(data, dict):
+                continue
+            label = str(data.get("Label") or plist.stem)
+            if label in seen:
+                continue
+            seen.add(label)
+            enabled = (
+                bool(data.get("RunAtLoad") or data.get("KeepAlive"))
+                and not bool(data.get("Disabled"))
+            )
+            out.append({"name": label, "enabled": enabled, "scope": scope})
+    return out
+
+
+def _mac_set_startup(label: str, enable: bool) -> str:
+    """Turn a user LaunchAgent's RunAtLoad on/off in its plist."""
+    import plistlib
+
+    root = _MAC_LAUNCH_DIRS[0][0]  # ~/Library/LaunchAgents
+    hit: tuple[Path, dict[str, Any]] | None = None
+    if root.is_dir():
+        for plist in root.glob("*.plist"):
+            try:
+                data = plistlib.loads(plist.read_bytes())
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(data, dict) and str(data.get("Label") or plist.stem) == label:
+                hit = (plist, data)
+                break
+    if hit is None:
+        return f"I couldn't find {label} in your login items."
+    plist, data = hit
+    data["RunAtLoad"] = enable
+    data.pop("Disabled", None)
+    plist.write_bytes(plistlib.dumps(data))
+    # Reload launchd's view for this session; the plist takes effect at next login.
+    subprocess.run(
+        ["launchctl", "bootout", f"gui/{os.getuid()}", str(plist)],
+        capture_output=True,
+    )
+    return f"{label} will {'now' if enable else 'no longer'} start with your Mac."
+
+
 def _startup_entries() -> list[dict[str, Any]]:
+    if _MAC:
+        return _mac_startup_entries()
     import winreg
 
     out = []
@@ -318,12 +575,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             r"^(the|my)\s+|\s+(browser|app|application|program)$", "", target.lower()
         ).strip()
         # Already open? Bring it forward rather than start one more copy each time.
+        if _MAC:
+            key = _MAC_ALIASES.get(key, key)
         if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
             hwnd := _running(key)
         ):
-            from ultron.server.desktop_control import focus
-
-            focus(hwnd)
+            try:
+                _desktop().focus(hwnd)
+            except Exception:  # noqa: BLE001
+                pass
             return f"{target} was already open; I brought it to the front."
         if key in _ALIASES and not _MAC:  # the list holds Windows targets
             open_path(_ALIASES[key])  # a fixed allow-list target
@@ -343,7 +603,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if hit:
             open_path(str(hit))  # noqa: S606 -- a Start Menu shortcut / installed app
             return f"Opened {hit.stem}."
-        return f"I couldn't find an app called {target} on this PC."
+        return f"I couldn't find an app called {target} on this {'Mac' if _MAC else 'PC'}."
 
     if name == "open_website":
         raw = str(args.get("url_or_search", "")).strip()[:300]
@@ -367,7 +627,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         ):  # no duplicate tabs
             return (
                 f"{host} is already open in the user's browser. Use desktop_elements and "
-                "desktop_click with app 'Edge' to read or click on it."
+                f"desktop_click with app '{_OWN_BROWSER}' to read or click on it."
             )
         if base.split(".")[0] in said.lower() or base in said.lower():
             webbrowser.open(url)
@@ -381,7 +641,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "system_status":
-        disk = shutil.disk_usage("C:\\")
+        disk = shutil.disk_usage("/" if _MAC else "C:\\")
         mem = psutil.virtual_memory()
         # ponytail: rank by memory only; timing CPU per process took ~10 s on
         # this laptop. Overall CPU % is still reported.
@@ -407,7 +667,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         procs = _match_processes(target)
         if not procs:
             return f"{target} isn't running (or it's a protected system app I won't close)."
-        exe = procs[0].info["name"].removesuffix(".exe")
+        exe = _proc_name(procs[0]).removesuffix(".exe")
         return {
             "confirm": f"I'm about to close {exe} ({len(procs)} process{'es' if len(procs) > 1 else ''}). "
             "Unsaved work there may be lost. Say yes to close it, or cancel.",
@@ -444,9 +704,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return f"No startup app matches {target}."
         if hit["scope"] == "HKLM":
             return f"{hit['name']} is set for all users; changing it needs administrator rights, so use Task Manager > Startup apps."
+        if _MAC and hit["scope"] != "user":
+            return (
+                f"{hit['name']} is a {hit['scope']} login item; changing it needs administrator "
+                "rights, so use System Settings > General > Login Items."
+            )
         verb = "enable" if enable else "disable"
+        os_label = "your Mac" if _MAC else "Windows"
         return {
-            "confirm": f"I'm about to {verb} {hit['name']} starting with Windows. Say yes to confirm, or cancel.",
+            "confirm": f"I'm about to {verb} {hit['name']} starting with {os_label}. Say yes to confirm, or cancel.",
             "action": "set_startup",
             "args": {"name": hit["name"], "enabled": enable},
         }
@@ -462,6 +728,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
 
     if action == "close_app":
         procs = _match_processes(args["name"])
+        if _MAC and procs:
+            _mac_quit_apps(procs)
         for p in procs:
             try:
                 p.terminate()
@@ -492,6 +760,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
         return f"Done. Deleted {deleted} temp files and freed about {freed / 2**20:.0f} MB. Files in use were skipped."
 
     if action == "set_startup":
+        if _MAC:
+            return _mac_set_startup(args["name"], bool(args["enabled"]))
         import winreg
 
         flag = (b"\x02" if args["enabled"] else b"\x03") + b"\x00" * 11

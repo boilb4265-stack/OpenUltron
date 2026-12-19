@@ -183,6 +183,12 @@ ultron-desktop = [
     "edge-tts>=7.0",
     "icalendar>=6.0",
     "recurring-ical-events>=3.0",
+    # macOS desktop app: native menu-bar tray + floating orb (AppKit), pilot's
+    # mouse/keyboard events and screen/window geometry (Quartz), and the
+    # Accessibility (AX) API that reads and drives other apps' controls.
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
 ]
 media =["openai>=1.30"]
 mining-pearl-vllm = ["docker>=7.0", "httpx>=0.27"]
@@ -323,12 +329,14 @@ select = ["E", "F", "I", "W"]
 # Ultron's assistant modules (voice orb, brain, PC/browser tools) carry long
 # prompt strings, regexes and colour tables.
 "src/ultron/ultron_desktop.py" = ["E501"]
+"src/ultron/ultron_mac_ui.py" = ["E501"]
 "src/ultron/ultron_voice.py" = ["E501"]
-"src/ultron/server/{ultron_brain,assistant_tools,bugbounty,pc_control,browser_control,desktop_control,ultron_safety,app_tracker}.py" = ["E501"]
+"src/ultron/server/{ultron_brain,assistant_tools,bugbounty,pc_control,browser_control,desktop_control,mac_desktop_control,desktop_common,ultron_safety,app_tracker}.py" = ["E501"]
 "src/ultron/agents/ultron.py" = ["E501"]
 "src/ultron/channels/telegram.py" = ["E501"]
 "src/ultron/engine/openai_compat_engines.py" = ["E501"]
 "tests/analytics/test_{opt_in,preferences}.py" = ["E501"]
+"tests/test_mac_port.py" = ["E501"]
 
 [dependency-groups]
 dev = [

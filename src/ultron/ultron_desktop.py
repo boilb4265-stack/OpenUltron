@@ -1,8 +1,10 @@
 """Ultron desktop app: a tray icon that keeps Ultron running in the background
 and always listening for "Ultron".
 
-Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop
-(the tray menu can also make it start with Windows).
+Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop   (Windows)
+      .venv/bin/python -m ultron.ultron_desktop              (macOS)
+(the tray/menu-bar menu can also make it start with Windows or at macOS login).
+On macOS the menu-bar item and floating orb are native AppKit (ultron_mac_ui).
 
 Privacy by design:
 - Microphone audio never leaves this PC. The wake word (openWakeWord) and
@@ -10,8 +12,8 @@ Privacy by design:
   after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
 - After a reply Ultron listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
-- "Private voice" in the tray speaks with the offline Windows voice, so reply
-  text isn't sent to Microsoft's online neural voice either.
+- "Private voice" in the tray speaks with the offline system voice (Windows
+  SAPI, or macOS `say`), so reply text isn't sent to an online neural voice.
 - The mic pauses while the HUD page is listening (no double answers), and
   "Listening" in the tray turns it off completely.
 """
@@ -25,6 +27,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -51,6 +54,8 @@ SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_MAC = sys.platform == "darwin"
+_LOCK = None  # macOS single-instance lock file (held open for the process lifetime)
 
 log = logging.getLogger("ultron.desktop")
 
@@ -107,7 +112,12 @@ def load_env() -> None:
         "UV_NO_SYNC": "1",
     }.items():
         os.environ.setdefault(k, v)
-    os.environ["PATH"] += os.pathsep + r"C:\Program Files\eSpeak NG"
+    if _MAC:
+        for extra in ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin")):
+            if Path(extra).is_dir() and extra not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + extra
+    else:
+        os.environ["PATH"] += os.pathsep + r"C:\Program Files\eSpeak NG"
     try:
         for line in KEYS.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
@@ -175,22 +185,42 @@ def _uses_local_omniroute() -> bool:
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
 
 
+def _bin(name: str) -> str:
+    """A program from the project's virtualenv (Scripts on Windows, bin elsewhere)."""
+    if sys.platform == "win32":
+        return str(ROOT / ".venv" / "Scripts" / f"{name}.exe")
+    return str(ROOT / ".venv" / "bin" / name)
+
+
+def _omniroute_cmd() -> str | None:
+    """How to start OmniRoute on this OS, or None if it isn't installed."""
+    if sys.platform == "win32":
+        p = Path(os.environ.get("APPDATA", "")) / "npm" / "omniroute.cmd"
+        return str(p) if p.is_file() else None
+    return shutil.which("omniroute")
+
+
 def ensure_services() -> None:
     """Start OmniRoute and the Ultron server (hidden) unless already running."""
     global API, HUD, HUD_PORT
     out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
-    if _uses_local_omniroute() and not _port_open(20128):
-        omni = Path(os.environ.get("APPDATA", "")) / "npm" / "omniroute.cmd"
-        log.info("Starting OmniRoute")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [str(omni), "--no-open"],  # nosemgrep
-                cwd=Path.home(),
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
+    need_omni = _uses_local_omniroute() and not _port_open(20128)
+    if need_omni:
+        omni = _omniroute_cmd()
+        if omni:
+            log.info("Starting OmniRoute")
+            _CHILDREN.append(
+                subprocess.Popen(
+                    [omni, "--no-open"],  # nosemgrep
+                    cwd=Path.home(),
+                    stdout=out,
+                    stderr=out,
+                    creationflags=NOWIN,
+                )
             )
-        )
+        else:
+            log.warning("OmniRoute is not installed (npm i -g omniroute); skipping it")
+            need_omni = False
     port = _api_port()
     API = f"http://127.0.0.1:{port}"
     HUD_PORT = _pick_port(5173, _is_hud, "ULTRON_HUD_PORT")
@@ -208,8 +238,7 @@ def ensure_services() -> None:
         log.info("Starting Ultron server")
         _CHILDREN.append(
             subprocess.Popen(
-                [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "ultron.cli"]
-                + ["serve", "--port", str(port)],
+                [_bin("python"), "-m", "ultron.cli", "serve", "--port", str(port)],
                 cwd=ROOT,
                 stdout=out,
                 stderr=out,
@@ -221,7 +250,7 @@ def ensure_services() -> None:
         _CHILDREN.append(
             subprocess.Popen(
                 [
-                    str(ROOT / ".venv" / "Scripts" / "ultron.exe"),
+                    _bin("ultron"),
                     "gui",
                     "--no-browser",
                     "--no-server",
@@ -237,7 +266,7 @@ def ensure_services() -> None:
             )
         )
     for _ in range(180):
-        if (not _uses_local_omniroute() or _port_open(20128)) and _port_open(port):
+        if (not need_omni or _port_open(20128)) and _port_open(port):
             return
         time.sleep(1)
     log.warning("Services did not come up in time")
@@ -275,7 +304,49 @@ def stop_services() -> None:
             pass
 
 
+LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
+MAC_AGENT_LABEL = "com.openultron.desktop"
+MAC_AGENT = f"{MAC_AGENT_LABEL}.plist"
+
+
+def _mac_agent_path() -> Path:
+    return LAUNCH_AGENTS / MAC_AGENT
+
+
+def mac_autostart_plist() -> dict:
+    """The LaunchAgent that starts Ultron at login on macOS."""
+    return {
+        "Label": MAC_AGENT_LABEL,
+        "ProgramArguments": [_bin("python"), "-m", "ultron.ultron_desktop"],
+        "WorkingDirectory": str(ROOT),
+        "RunAtLoad": True,
+        "StandardOutPath": str(HOME_DIR / "desktop-launch.log"),
+        "StandardErrorPath": str(HOME_DIR / "desktop-launch.log"),
+    }
+
+
 def set_autostart(on: bool) -> None:
+    if _MAC:
+        # A LaunchAgent in ~/Library/LaunchAgents is loaded by launchd at every login.
+        # (Not bootstrapped right now: this app is already running, and RunAtLoad would
+        # start a second copy.) Turning it off unloads it and removes the plist.
+        import plistlib
+
+        path = _mac_agent_path()
+        if on:
+            LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
+            HOME_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(plistlib.dumps(mac_autostart_plist()))
+        else:
+            subprocess.run(
+                ["launchctl", "bootout", f"gui/{os.getuid()}", str(path)],
+                capture_output=True,
+            )
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        return
     import winreg
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -292,6 +363,8 @@ def set_autostart(on: bool) -> None:
 
 
 def autostart_on() -> bool:
+    if _MAC:
+        return _mac_agent_path().is_file()
     import winreg
 
     try:
@@ -353,6 +426,7 @@ class Mouth:
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self._sapi = None
+        self._say: subprocess.Popen | None = None  # macOS offline voice process
         from ultron import ultron_voice
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
@@ -368,6 +442,11 @@ class Mouth:
 
         self.gen += 1
         sd.stop()
+        if self._say is not None and self._say.poll() is None:
+            try:
+                self._say.terminate()
+            except OSError:
+                pass
         if self._sapi is not None:
             try:
                 self._sapi.Speak("", 3)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak
@@ -388,6 +467,28 @@ class Mouth:
         return ultron_voice.synth(text, self.s.get("voice") or None)
 
     def _local(self, text: str, gen: int) -> None:
+        if _MAC:  # macOS's built-in offline voice
+            cmd = ["say"]
+            voice = os.environ.get("ULTRON_SAY_VOICE", "").strip()
+            if voice:
+                cmd += ["-v", voice]
+            cmd.append(text)
+            try:
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+            except OSError:
+                log.warning("macOS 'say' is not available for the offline voice")
+                return
+            self._say = proc
+            try:
+                while gen == self.gen and proc.poll() is None:
+                    time.sleep(0.05)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                self._say = None
+            return
         import comtypes.client
 
         if self._sapi is None:
@@ -413,10 +514,12 @@ class Mouth:
             self.ready.put((gen, text, audio))
 
     def _loop(self) -> None:
-        import comtypes
         import sounddevice as sd
 
-        comtypes.CoInitialize()
+        if not _MAC:
+            import comtypes
+
+            comtypes.CoInitialize()
         while True:
             gen, text, audio = self.ready.get()
             if gen != self.gen:
@@ -510,14 +613,24 @@ class Brain:
 # -- ears ------------------------------------------------------------------------------------
 
 
+def _input_hostapi(sd) -> int | None:  # noqa: ANN001
+    """The host API whose devices are the real system inputs: MME on Windows,
+    Core Audio on macOS."""
+    wanted = ("Core Audio",) if _MAC else ("MME",)
+    for i, h in enumerate(sd.query_hostapis()):
+        if h["name"] in wanted:
+            return i
+    return None
+
+
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    api = _input_hostapi(sd)
     mics = [
         (i, d["name"])
         for i, d in enumerate(sd.query_devices())
-        if d["max_input_channels"] > 0 and d["hostapi"] == mme
+        if d["max_input_channels"] > 0 and (api is None or d["hostapi"] == api)
     ]
     if wanted:
         hit = next((i for i, n in mics if wanted.lower() in n.lower()), None)
@@ -536,12 +649,12 @@ def pick_mic(wanted: str) -> int | None:
 def list_mics() -> list[str]:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    api = _input_hostapi(sd)
     return [
         d["name"]
         for d in sd.query_devices()
         if d["max_input_channels"] > 0
-        and d["hostapi"] == mme
+        and (api is None or d["hostapi"] == api)
         and not _VIRTUAL.search(d["name"])
     ]
 
@@ -762,6 +875,117 @@ EDGE = next(
     None,
 )
 
+# -- macOS HUD: a Chromium app window on its own profile -------------------------------
+_MAC_BUNDLES = (
+    "Google Chrome",
+    "Microsoft Edge",
+    "Brave Browser",
+    "Chromium",
+    "Arc",
+)
+HUD_MARK = "ultron-hud-profile"  # profile dir name, also the marker in the browser's cmdline
+
+
+def _mac_browser() -> Path | None:
+    """A Chromium browser that can open the HUD as an app window (no tabs, no address bar)."""
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        for name in _MAC_BUNDLES:
+            app = base / f"{name}.app"
+            macos = app / "Contents" / "MacOS"
+            if not macos.is_dir():
+                continue
+            exe = macos / name
+            if not exe.is_file():  # some bundles name the binary differently
+                files = [p for p in macos.iterdir() if p.is_file()]
+                exe = files[0] if len(files) == 1 else exe
+            if exe.is_file():
+                return exe
+    return None
+
+
+def _hud_pid() -> int | None:
+    """PID of the Chromium instance this app opened for the HUD, if it is still running."""
+    import psutil
+
+    try:
+        for p in psutil.process_iter(["pid", "cmdline"]):
+            try:
+                cl = " ".join(p.info.get("cmdline") or [])
+            except (psutil.Error, TypeError):
+                continue
+            if HUD_MARK in cl and "--app=" in cl:
+                return int(p.info["pid"])
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _mac_hud_activate() -> bool:
+    """Bring the already-open HUD window to the front; False if none is open."""
+    pid = _hud_pid()
+    if not pid:
+        return False
+    try:
+        import AppKit
+        import ApplicationServices as AS
+    except Exception:  # noqa: BLE001
+        return False
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if app is None:
+        return False
+    try:
+        app.activateWithOptions_(3)  # all windows + ignoring other apps
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ax = AS.AXUIElementCreateApplication(pid)
+        err, wins = AS.AXUIElementCopyAttributeValue(ax, "AXWindows", None)
+        if err == 0 and wins:
+            AS.AXUIElementPerformAction(wins[0], "AXRaise")
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def _open_hud_mac() -> None:
+    """Open the HUD in its own app-mode window once the web server is up."""
+
+    def go() -> None:
+        url = HUD
+        for _ in range(120):
+            env = os.environ.get("ULTRON_HUD_PORT", "")
+            ports = [int(env)] if env.isdigit() else range(5173, 5183)
+            port = next((p for p in ports if _is_hud(p)), None)
+            if port:
+                url = f"http://localhost:{port}/ultron?app=1"
+                break
+            time.sleep(1)
+        browser = _mac_browser()
+        if browser:
+            profile = HOME_DIR / HUD_MARK
+            try:
+                profile.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            subprocess.Popen(  # nosemgrep -- fixed exe path, arg list, no shell
+                [
+                    str(browser),
+                    f"--app={url}",
+                    "--window-size=1280,820",
+                    f"--user-data-dir={profile}",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-features=Translate",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        else:
+            webbrowser.open(url)
+
+    threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+
 
 def _hud_window() -> int:
     """The open HUD app window (Edge, titled just "Ultron"), or 0."""
@@ -785,6 +1009,10 @@ def _hud_window() -> int:
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
+    if _MAC:
+        if not _mac_hud_activate():
+            _open_hud_mac()
+        return
     if hwnd := _hud_window():
         user32 = ctypes.windll.user32
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
@@ -822,9 +1050,80 @@ def open_hud() -> None:
 _HUD_RECT: list[int] = []  # where the HUD window was before it floated
 
 
+def _float_hud_mac(on: bool) -> None:
+    """Vision mode on macOS: shrink the HUD's window to a small camera in the
+    bottom-right corner and raise it (AXPosition/AXSize through Accessibility),
+    or put it back. Skipped when Accessibility permission isn't granted."""
+    pid = _hud_pid()
+    if not pid or on == bool(_HUD_RECT):
+        return
+    try:
+        import AppKit
+        import ApplicationServices as AS
+        from Foundation import NSMakePoint, NSMakeSize
+    except Exception:  # noqa: BLE001
+        return
+    if not AS.AXIsProcessTrusted():
+        return
+    ax = AS.AXUIElementCreateApplication(pid)
+    err, wins = AS.AXUIElementCopyAttributeValue(ax, "AXWindows", None)
+    if err != 0 or not wins:
+        return
+    w = wins[0]
+
+    def frame() -> tuple[float, float, float, float] | None:
+        ep, pos = AS.AXUIElementCopyAttributeValue(w, "AXPosition", None)
+        es, size = AS.AXUIElementCopyAttributeValue(w, "AXSize", None)
+        if ep != 0 or es != 0:
+            return None
+        p = AS.AXValueGetValue(pos, AS.kAXValueCGPointType, None)
+        s = AS.AXValueGetValue(size, AS.kAXValueCGSizeType, None)
+        if not (isinstance(p, tuple) and isinstance(s, tuple)):
+            return None
+        return float(p[1].x), float(p[1].y), float(s[1].width), float(s[1].height)
+
+    def put(x: float, y: float, ww: float, hh: float) -> None:
+        AS.AXUIElementSetAttributeValue(
+            w, "AXSize", AS.AXValueCreate(AS.kAXValueCGSizeType, NSMakeSize(ww, hh))
+        )
+        AS.AXUIElementSetAttributeValue(
+            w, "AXPosition", AS.AXValueCreate(AS.kAXValueCGPointType, NSMakePoint(x, y))
+        )
+
+    cur = frame()
+    if cur is None:
+        return
+    if on:
+        _HUD_RECT[:] = [round(cur[0]), round(cur[1]), round(cur[2]), round(cur[3])]
+        screen = AppKit.NSScreen.mainScreen()
+        if screen is None:
+            return
+        vf = screen.visibleFrame()
+        screen_h = float(screen.frame().size.height)
+        left = float(vf.origin.x)
+        right = left + float(vf.size.width)
+        bottom = screen_h - float(vf.origin.y)  # AX screen coords: top-left origin
+        ww, hh = 400.0, 290.0
+        put(right - ww - 16.0, bottom - hh - 16.0, ww, hh)
+        try:
+            app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if app is not None:
+                app.activateWithOptions_(2)
+            AS.AXUIElementPerformAction(w, "AXRaise")
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        x, y, ww, hh = _HUD_RECT
+        put(float(x), float(y), float(ww), float(hh))
+        _HUD_RECT.clear()
+
+
 def float_hud(on: bool) -> None:
     """Vision mode while Ultron works on the PC: shrink the HUD window to a small camera
     that stays on top of every app (drag it by its title bar), then put it back."""
+    if _MAC:
+        _float_hud_mac(on)
+        return
     from ctypes import wintypes
 
     user32, hwnd = ctypes.windll.user32, _hud_window()
@@ -1277,6 +1576,15 @@ class UltronApp:
         self.mouth.say("Ultron online.")
 
     def run(self) -> None:
+        if _MAC:  # native menu bar + orb on one AppKit run loop (main thread)
+            from ultron.ultron_mac_ui import MacUI
+
+            ui = MacUI(self)
+            self.icon = ui
+            ui.start()
+            threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
+            ui.run()
+            return
         import pystray
 
         self.icon = pystray.Icon(
@@ -1314,6 +1622,7 @@ def watchdog() -> None:
 
 
 def main() -> None:
+    global _LOCK
     HOME_DIR.mkdir(exist_ok=True)
     logging.basicConfig(
         filename=HOME_DIR / "desktop.log",
@@ -1325,16 +1634,28 @@ def main() -> None:
         watchdog()
         return
     # One copy only (a second one would answer every question twice).
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        if "--open" in sys.argv:  # already running: the shortcut just opens the window
-            open_hud()
-            time.sleep(3)
-        return
-    try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+    if _MAC:
+        import fcntl
+
+        _LOCK = open(HOME_DIR / "desktop.lock", "w")  # noqa: SIM115 -- held until exit
+        try:
+            fcntl.flock(_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if "--open" in sys.argv:  # already running: just open the window
+                open_hud()
+                time.sleep(3)
+            return
+    else:
+        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
+        if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            if "--open" in sys.argv:  # already running: the shortcut just opens the window
+                open_hud()
+                time.sleep(3)
+            return
+        try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
     load_env()
     open_hud()  # always show the window with the orb, also after a restart
     try:

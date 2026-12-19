@@ -1,6 +1,5 @@
 """Pilot mode: each line the model writes runs at once, through the brain's tools."""
 
-import sys
 import types
 
 from tests.desktop_fakes import fake_desktop_control
@@ -139,10 +138,8 @@ def test_open_reuses_an_open_app_and_tab(monkeypatch):
     monkeypatch.setattr(
         pc_control, "_running", lambda app: 42 if app == "calculator" else None
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "ultron.server.desktop_control",
-        types.SimpleNamespace(focus=focused.append),
+    monkeypatch.setattr(
+        pc_control, "_desktop", lambda: types.SimpleNamespace(focus=focused.append)
     )
     out = pc_control.run("open_app", {"name": "Calculator"}, "open calculator")
     assert (
