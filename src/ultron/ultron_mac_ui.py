@@ -592,9 +592,15 @@ class MacUI:
         threading.Thread(target=self._render_orb, daemon=True, name="ultron-orb").start()
 
     def run(self) -> None:
-        while not self.app.done and not self._stop:
+        while (
+            not self.app.done
+            and not self._stop
+            and not self.app.quit_requested.is_set()
+        ):
             self._pump()
             self._tick()
+        if not self.app.done:
+            self.app.quit(self, None)
         for win in (self.orb_win, self.pill_win):
             try:
                 win.orderOut_(None)

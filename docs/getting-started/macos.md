@@ -23,19 +23,38 @@ xcode-select --install
 
 ## Desktop app (menu-bar icon, floating orb, HUD, Pilot)
 
-The same desktop app that Windows runs works on macOS:
+The same desktop app that Windows runs works on macOS. It keeps the Windows
+defaults: **OmniRoute** on `127.0.0.1:20128` with a free **NVIDIA Nemotron** key
+and **Ollama** as the offline fallback (see the NVIDIA key and OmniRoute steps
+in the main README).
 
 ```bash
-uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser
-cd frontend && npm ci && cd ..
+git clone https://github.com/codeWithNitish01/OpenUltron.git
+cd OpenUltron
+xcode-select --install   # if you don't have the Command Line Tools yet
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# Node.js 22+ (https://nodejs.org or `brew install node`)
+uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser --group desktop-native
+cd frontend && npm install && cd ..
 .venv/bin/python -m ultron.ultron_desktop --open
 ```
 
-Or double-click **`Start Ultron.command`** in the repository root. A menu-bar
+Drop `--group desktop-native` if you do not have Rust installed. Or
+double-click **`Start Ultron.command`** in the repository root. A menu-bar
 icon and the floating orb appear; right-click either for options (mute mic,
 private offline voice, start with the Mac, quit). **Pilot mode** works on
 macOS through the Accessibility API: say *"Ultron, pilot mode. Open Calculator
 and add 12 and 30."*
+
+### From the release DMG
+
+Download `Ultron-1.2.0-macOS.dmg` from GitHub Releases, open it and drag
+**Ultron.app** to Applications. Complete the source setup above first, then
+open Ultron.app: it finds `~/OpenUltron` automatically or asks you to choose
+your checkout folder once and saves the choice in
+`~/.openjarvis/ultron-app-home` (`ULTRON_HOME=/path/to/OpenUltron` overrides
+it). The bundle is ad-hoc signed, so the first launch on another Mac may need
+right-click → **Open**. Quit with **Quit Ultron** in the menu-bar menu.
 
 macOS privacy permissions (attributed to Terminal/Python when running from
 source) are needed for some features:

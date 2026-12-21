@@ -309,6 +309,10 @@ def stop_frontend(*, state: dict | None = None) -> int | None:
 def _port_free(port: int) -> bool:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            # On macOS a bare bind() fails while the previous listener's sockets
+            # are still in TIME_WAIT (right after a quit/restart); Vite itself
+            # sets SO_REUSEADDR, so the probe must too.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
     except OSError:
         return False

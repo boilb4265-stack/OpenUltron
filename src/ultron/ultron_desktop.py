@@ -28,6 +28,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -277,19 +278,36 @@ def stop_server() -> None:
     import psutil
 
     port = int(API.rsplit(":", 1)[1])
-    for c in psutil.net_connections("tcp"):
-        if c.laddr and c.laddr.port == port and c.status == "LISTEN" and c.pid:
+    # Not psutil.net_connections(): on macOS it raises AccessDenied as soon as
+    # another user's socket is in the table. Per-process connections work for
+    # our own server; an explicit --port argument is the fallback.
+    for proc in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            cmdline = proc.info.get("cmdline") or []
+            if "ultron.cli" not in " ".join(cmdline):  # never another app's
+                continue
             try:
-                proc = psutil.Process(c.pid)
-                if "ultron.cli" in " ".join(proc.cmdline()):  # never another app's
-                    for parent in proc.parents():  # the venv launcher above it
-                        if "ultron.cli" in " ".join(parent.cmdline()):
-                            parent.terminate()
-                    for child in proc.children(recursive=True):  # e.g. a self-dev agent
-                        child.terminate()
-                    proc.terminate()
+                listening = any(
+                    c.status == psutil.CONN_LISTEN
+                    and c.laddr is not None
+                    and c.laddr.port == port
+                    for c in proc.net_connections(kind="tcp")
+                )
             except psutil.Error:
-                pass
+                listening = False
+            joined = " ".join(cmdline)
+            if not listening and (
+                f"--port {port}" not in joined and f"--port={port}" not in joined
+            ):
+                continue
+            for parent in proc.parents():  # the venv launcher above it
+                if "ultron.cli" in " ".join(parent.cmdline() or []):
+                    parent.terminate()
+            for child in proc.children(recursive=True):  # e.g. a self-dev agent
+                child.terminate()
+            proc.terminate()
+        except psutil.Error:
+            pass
 
 
 def stop_services() -> None:
@@ -920,6 +938,19 @@ def _hud_pid() -> int | None:
     return None
 
 
+def _close_hud_mac() -> None:
+    """Close the HUD window this app opened (its own Chromium profile), if any."""
+    import psutil
+
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            cl = " ".join(p.info.get("cmdline") or [])
+            if HUD_MARK in cl and "--app=" in cl:
+                p.terminate()
+        except (psutil.Error, TypeError):
+            pass
+
+
 def _mac_hud_activate() -> bool:
     """Bring the already-open HUD window to the front; False if none is open."""
     pid = _hud_pid()
@@ -1419,6 +1450,7 @@ class UltronApp:
         self.state = ""
         self.icon = None
         self.done = False
+        self.quit_requested = threading.Event()  # SIGTERM/SIGINT on macOS
 
     def _image(self, rgb):
         from PIL import Image, ImageDraw
@@ -1476,8 +1508,11 @@ class UltronApp:
         while self.mouth.speaking and time.time() < end:
             time.sleep(0.2)
         log.info("Restarting on request")
-        stop_services()
-        stop_server()
+        for stop in (stop_services, stop_server):
+            try:
+                stop()
+            except Exception:
+                log.exception("Cleanup during restart failed")
         os._exit(3)  # nonzero: the watchdog restarts us
 
     def _set_pilot(self, on: bool) -> None:
@@ -1561,10 +1596,30 @@ class UltronApp:
         save_settings(self.s)
 
     def quit(self, icon, _item) -> None:
-        self.mouth.stop()
-        stop_services()
+        if self.done:
+            return
         self.done = True
-        icon.stop()
+        log.info("Quit requested")
+        try:
+            self.mouth.stop()
+        except Exception:
+            log.exception("Couldn't stop speech while quitting")
+        try:
+            stop_services()
+        except Exception:
+            log.exception("Couldn't stop services while quitting")
+        if _MAC:
+            _close_hud_mac()
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                log.exception("Couldn't stop the tray while quitting")
+        if _MAC:
+            # The audio thread is inside PortAudio (cffi) while the interpreter
+            # finalizes, which segfaults on macOS and makes the watchdog reopen the
+            # app. Skip finalizing; exit code 0 tells the watchdog we're done.
+            os._exit(0)
 
     def _boot(self) -> None:
         self.set_state("starting")
@@ -1657,9 +1712,17 @@ def main() -> None:
         except Exception:
             pass
     load_env()
+    app = UltronApp()
+    if _MAC:
+
+        def _ask_quit(_signum, _frame):
+            app.quit_requested.set()
+
+        for _sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(_sig, _ask_quit)
     open_hud()  # always show the window with the orb, also after a restart
     try:
-        UltronApp().run()
+        app.run()
     except Exception:
         log.exception("Ultron desktop crashed")
         raise

@@ -1,0 +1,76 @@
+#!/bin/bash
+# Ultron.app launcher for the macOS desktop app.
+# Finds the OpenUltron checkout (or asks once), checks the virtualenv, then
+# runs `python -m ultron.ultron_desktop --open` like Start Ultron.command.
+
+set -u
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:${HOME}/.local/bin:${HOME}/.volta/bin:${HOME}/.bun/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+if [ -d "${HOME}/.nvm/versions/node" ]; then
+  NVMBIN="$(ls -d "${HOME}"/.nvm/versions/node/*/bin 2>/dev/null | sort | tail -1)"
+  if [ -n "${NVMBIN:-}" ]; then
+    export PATH="${NVMBIN}:${PATH}"
+  fi
+fi
+
+STATE_DIR="${HOME}/.openjarvis"
+mkdir -p "${STATE_DIR}" 2>/dev/null || true
+LOG="${STATE_DIR}/app-launch.log"
+exec >>"${LOG}" 2>&1
+echo "--- $(date '+%Y-%m-%d %H:%M:%S') Ultron.app launch ---"
+
+notify() {
+  /usr/bin/osascript -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) with title "Ultron" buttons {"OK"} default button "OK" with icon caution' \
+    -e 'end run' "$1" >/dev/null 2>&1 || true
+}
+
+valid_root() {
+  [ -n "${1:-}" ] && [ -f "${1}/src/ultron/ultron_desktop.py" ]
+}
+has_venv() {
+  [ -x "${1}/.venv/bin/python" ]
+}
+
+ROOT="${ULTRON_HOME:-}"
+if ! valid_root "${ROOT}" && [ -f "${STATE_DIR}/ultron-app-home" ]; then
+  ROOT="$(cat "${STATE_DIR}/ultron-app-home" 2>/dev/null || true)"
+fi
+if ! valid_root "${ROOT}"; then
+  for cand in "${HOME}/OpenUltron" "${HOME}/openultron" "${HOME}/OpenUltron-mac" \
+    "${HOME}/Documents/OpenUltron" "${HOME}/Documents/Default Project/openultron-mac" \
+    "${HOME}/Desktop/OpenUltron" "${HOME}/Developer/OpenUltron" "/opt/OpenUltron"; do
+    if valid_root "${cand}" && has_venv "${cand}"; then
+      ROOT="${cand}"
+      break
+    fi
+  done
+fi
+
+if ! valid_root "${ROOT}"; then
+  notify "Ultron needs its project folder. Choose the OpenUltron folder you cloned (it contains Start Ultron.command), or see README.md macOS setup to install it first."
+  PICK="$(/usr/bin/osascript -e 'on run argv' \
+    -e 'POSIX path of (choose folder with prompt "Choose the OpenUltron project folder (contains Start Ultron.command)")' \
+    -e 'end run' 2>/dev/null)" || exit 0
+  ROOT="${PICK%/}"
+  if ! valid_root "${ROOT}"; then
+    notify "That folder is not an Open Ultron checkout. Clone the repo and follow the macOS setup in README.md, then open Ultron again."
+    exit 1
+  fi
+fi
+
+ROOT="$(cd "${ROOT}" && pwd -P)"
+printf '%s' "${ROOT}" > "${STATE_DIR}/ultron-app-home"
+
+if ! has_venv "${ROOT}"; then
+  notify "Open Ultron is not set up yet in ${ROOT}. In Terminal run: cd \"${ROOT}\" && uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser && cd frontend && npm install. Then open Ultron again."
+  exit 1
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  notify "Node.js 22+ (npm) was not found. Install Node.js from nodejs.org or with 'brew install node', then open Ultron again."
+  exit 1
+fi
+
+echo "Launching from ${ROOT}"
+cd "${ROOT}" || exit 1
+exec "${ROOT}/.venv/bin/python" -m ultron.ultron_desktop --open

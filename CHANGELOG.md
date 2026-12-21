@@ -6,9 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.2.0] - 2026-12-21 · macOS
 
 ### Added
+
+**macOS app bundle and DMG** (`deploy/macos/build_app.sh`, `deploy/macos/app/`).
+`Ultron.app` is a native bundle (ad-hoc signed, menu-bar accessory with the
+Ultron icon) that launches the macOS desktop app. On first launch it locates
+your Open Ultron checkout automatically or asks you to pick the folder (saved in
+`~/.openjarvis/ultron-app-home`; `ULTRON_HOME` overrides it), adds Homebrew,
+nvm and user bin folders to `PATH`, and checks that the virtualenv is set up.
+The bundle is packaged into `Ultron-1.2.0-macOS.dmg` and attached to the GitHub
+release. macOS setup instructions (from source or from the DMG) are in
+[README.md](README.md#macos-setup) and
+[`deploy/macos/README.md`](deploy/macos/README.md). OmniRoute with the free
+NVIDIA Nemotron key and Ollama fallback remain the defaults.
 
 **macOS desktop app and Pilot** (`ultron_mac_ui.py`, `mac_desktop_control.py`,
 `deploy/macos/`, `Start Ultron.command`). The menu-bar icon, floating orb, voice
@@ -49,6 +61,19 @@ once.
 
 ### Fixed
 
+- On macOS, **Quit Ultron** from the menu bar (and `SIGTERM`/`SIGINT`) now exits
+  cleanly instead of segfaulting while Python finalized modules under the
+  running PortAudio audio thread. Previously the watchdog treated every quit as
+  a crash, reopened the app, and left the HUD window behind. Quit now stops
+  speech, services and the HUD window, then exits with status 0 so the watchdog
+  stays down.
+- On macOS, "Ultron, restart yourself" (`_restart`) works again:
+  `stop_server()` no longer calls `psutil.net_connections("tcp")`, which raises
+  `AccessDenied` on macOS and aborted the restart half-way. Cleanup errors are
+  logged and the process always exits for the watchdog to relaunch.
+- On macOS, relaunching right after quitting no longer fails with *Frontend
+  port 5173 is unavailable*: the HUD port probe now sets `SO_REUSEADDR` so a
+  socket in `TIME_WAIT` does not look like another app's listener.
 - On macOS, "open Chrome" (and any other app) failed with `module 'os' has no
   attribute 'startfile'`. Installed apps are now opened with `open`, and any
   installed app can be opened by name without a model call.

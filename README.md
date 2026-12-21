@@ -95,6 +95,34 @@ Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with
 
 Pilot looks at up to 8 screens per request. For a long job it stops and asks; say *"keep going"* and it carries on.
 
+### macOS setup
+
+Ultron runs on macOS 11 or newer (Apple Silicon and Intel). The default brain is still the same as on Windows: **OmniRoute** (`127.0.0.1:20128`) routing to the free **NVIDIA Nemotron** key, with local **Ollama** as the offline fallback.
+
+**Prerequisites:** macOS 11+, [Xcode Command Line Tools](https://developer.apple.com/xcode/resources/) (`xcode-select --install`), [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and Git.
+
+```bash
+# 1. Get the code
+git clone https://github.com/codeWithNitish01/OpenUltron.git
+cd OpenUltron
+
+# 2. Python environment (drop --group desktop-native if Rust is not installed)
+uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser --group desktop-native
+
+# 3. HUD frontend
+cd frontend && npm install && cd ..
+
+# 4. Same free setup as Windows: Ollama + NVIDIA key + OmniRoute combo "ultron-free"
+#    (see steps 2, 3 and 4 below; nothing changes for macOS)
+```
+
+Then start it in one of two ways:
+
+- **From source:** double-click **`Start Ultron.command`** in the repo, or run `.venv/bin/python -m ultron.ultron_desktop --open`. The first time, right-click → **Open** in Finder if Gatekeeper asks.
+- **From the release DMG:** download `Ultron-1.2.0-macOS.dmg` from [Releases](https://github.com/codeWithNitish01/OpenUltron/releases), open it and drag **Ultron.app** to Applications. Do the steps above first, then launch Ultron.app. On first launch it finds `~/OpenUltron` or asks you to pick your checkout folder (or set `ULTRON_HOME=/path/to/OpenUltron`); it remembers the choice in `~/.openjarvis/ultron-app-home`. If Gatekeeper blocks the unsigned build, right-click Ultron.app → **Open**. The app bundle launches the checkout, so keep the folder where you cloned it.
+
+Grant these in **System Settings → Privacy & Security** when macOS asks (or before launching Pilot): **Microphone** for the wake word and voice, **Accessibility** for Pilot and clicking, **Screen Recording** for *"what's on my screen?"*, and **Automation** for politely quitting apps / lock. If you launch from the DMG app, grant permissions to **Ultron**; from Terminal or `Start Ultron.command`, grant them to Terminal/Python. Quit from the menu-bar icon → **Quit Ultron** (or right-click the orb); this stops the server, HUD and mic cleanly. More detail: [`deploy/macos/README.md`](deploy/macos/README.md) and [`docs/getting-started/macos.md`](docs/getting-started/macos.md).
+
 ---
 
 ## Everything it does
@@ -293,7 +321,7 @@ or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron ser
 .venv/bin/python -m ultron.ultron_desktop --open
 ```
 
-or double-click **`Start Ultron.command`**. The menu-bar icon and floating orb work the same way: right-click for options (mute mic, private offline voice, start with the Mac, quit). Grant **Microphone** when asked, and **Accessibility** + **Screen Recording** in System Settings → Privacy & Security for Pilot mode and "what's on my screen?". See [`deploy/macos/README.md`](deploy/macos/README.md).
+or double-click **`Start Ultron.command`**, or launch **Ultron.app** from the release DMG (it asks for the checkout folder once if it cannot find `~/OpenUltron`). The menu-bar icon and floating orb work the same way: right-click for options (mute mic, private offline voice, start with the Mac, quit). Grant **Microphone** when asked, and **Accessibility** + **Screen Recording** + **Automation** in System Settings → Privacy & Security for Pilot mode and "what's on my screen?". See [`deploy/macos/README.md`](deploy/macos/README.md). Quit with **Quit Ultron** in the menu-bar menu; it closes the server, HUD and microphone without restarting.
 
 **Any OS (server + HUD in the browser):**
 
@@ -337,6 +365,8 @@ Then open **http://localhost:5173/ultron**.
 | "Pilot mode needs desktop control" | Pilot runs on Windows and macOS 11+, and needs `ULTRON_DISABLE_DESKTOP_CONTROL` unset. On macOS also grant Accessibility to Terminal/Python. |
 | macOS: orb doesn't react, or Pilot/clicks do nothing | Grant Microphone (wake word), Accessibility (Pilot, clicking) and Screen Recording ("what's on my screen?") to Terminal/Python in System Settings → Privacy & Security, then restart Ultron. |
 | macOS: `Start Ultron.command` won't open | Right-click it in Finder → Open the first time (Gatekeeper), or run `.venv/bin/python -m ultron.ultron_desktop --open` in Terminal. |
+| macOS: Ultron.app asks for the project folder, or says it is not set up | Pick the checkout you cloned with the macOS setup steps above (the folder containing `Start Ultron.command`), or set `ULTRON_HOME=/path/to/OpenUltron`. If the virtualenv is missing, run the `uv sync ...` and `npm install` commands from [macOS setup](#macos-setup). |
+| macOS: Quit Ultron reopens the app, or the HUD fails with *port 5173 is unavailable* | Fixed in 1.2.0: quit now exits cleanly with status 0 (no audio-thread segfault, no watchdog relaunch) and the port probe reuses `TIME_WAIT` sockets. Update to the latest release. |
 
 Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
 

@@ -19,6 +19,40 @@ browser window (Chrome/Edge/Brave/Chromium/Arc if installed, otherwise your
 default browser). Right-click the orb or the menu-bar icon for the same options
 as on Windows: mute mic, private offline voice, start with the Mac, quit.
 
+## Ultron.app and the release DMG
+
+`Ultron.app` is a menu-bar accessory bundle (no Dock icon) that launches this
+desktop app. Download `Ultron-<version>-macOS.dmg` from GitHub Releases, drag
+**Ultron.app** to Applications, and open it. The bundle does not embed the
+Python environment or Node modules; it runs the checkout you set up with
+`uv sync ...` and `npm install` in the README.
+
+- On first launch Ultron.app looks for `~/OpenUltron`, `~/Documents/OpenUltron`
+  and a few other common clone locations, then asks you to choose the folder
+  (the folder containing `Start Ultron.command`) and saves it in
+  `~/.openjarvis/ultron-app-home`. Set `ULTRON_HOME` to skip the chooser.
+- It adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and the latest
+  nvm Node bin folder to `PATH` before starting, because Finder launches apps
+  with a minimal `PATH`.
+- Permissions (Microphone, Accessibility, Screen Recording, Automation) are
+  attributed to **Ultron** when launched from the bundle, so grant them to
+  Ultron in System Settings → Privacy & Security.
+- If setup is missing it shows a dialog with the commands to run; its log is
+  `~/.openjarvis/app-launch.log`.
+- **Quit Ultron** in the menu-bar menu stops the server, HUD, microphone and
+  the app cleanly (fixed in 1.2.0; earlier builds crashed in the audio thread
+  and the watchdog reopened them).
+
+Build the bundle and DMG locally (the output goes to `dist/`, which is
+git-ignored):
+
+```bash
+./deploy/macos/build_app.sh            # -> dist/Ultron-1.2.0-macOS.dmg
+```
+
+The bundle is ad-hoc signed (`codesign --sign -`), not notarized; on another
+Mac the first launch may need right-click → **Open**.
+
 ## Start at login
 
 Right-click the orb or menu-bar icon → **Start with the Mac**. Ultron writes
